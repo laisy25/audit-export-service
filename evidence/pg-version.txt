@@ -1,0 +1,3 @@
+psql: warning: extra command-line argument "-A" ignored
+psql: warning: extra command-line argument "-c" ignored
+psql: warning: extra command-line argument "select version();" ignored
