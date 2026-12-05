@@ -1,0 +1,127 @@
+# 审计导出：真实 HTTP 转录
+# 服务：uvicorn(app.main:create_app --factory) @ http://127.0.0.1:63676
+# 数据库：PostgreSQL 16.9（同一实例上跑的是真实表与真实约束）
+# 数据：全部为虚构的测试数据，不含任何真实个人信息或企业信息
+# 参与者：张三(auditor，申请人) / 李四(auditor，审批人) / 王五(member)
+
+$ GET /healthz    # 存活探针
+< 200 (15 ms)
+  {"status": "ok", "db": "ok", "storage": "ok", "version": "1.0.0"}
+
+$ POST /api/audit/exports    # 验收 2：范围超 31 天
+  headers: {"X-Actor-Name": "%E5%BC%A0%E4%B8%89", "X-Actor-Role": "auditor"}
+  body:    {"range_from": "2026-11-03T17:46:35.894921+00:00", "range_to": "2026-12-05T17:16:35.596119+00:00", "site_id": null, "reason": "季度合规抽查：核对近四小时的文档访问记录"}
+< 422 (3 ms)
+  {"error": {"code": "range_too_long", "message": "时间范围不能超过 31 天", "details": {"span_seconds": 2762999, "limit_seconds": 2678400}}}
+
+$ POST /api/audit/exports    # 张三提交导出申请
+  headers: {"X-Actor-Name": "%E5%BC%A0%E4%B8%89", "X-Actor-Role": "auditor"}
+  body:    {"range_from": "2026-12-05T13:46:35.596101+00:00", "range_to": "2026-12-05T17:16:35.596119+00:00", "site_id": "aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "reason": "季度合规抽查：核对近四小时的文档访问记录"}
+< 201 (39 ms)
+  {"id": "173af4f9-4d85-43cf-8bba-6c4ae472c30e", "request_no": "EX-20261206-cd9319bd", "org_id": "11111111-1111-4111-8111-111111111111", "site_id": "aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "status": "pending_approval", "reason": "季度合规抽查：核对近四小时的文档访问记录", "range_from": "2026-12-05T21:46:35.596101+08:00", "range_to": "2026-12-06T01:16:35.596119+08:00", "requester": {"id": "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "name": "张三"}, "decision": {"decided_by": null, "decider_name": null, "decided_at": null, "note": null}, "create
+
+$ POST /api/audit/exports/173af4f9-4d85-43cf-8bba-6c4ae472c30e/approval    # 验收 1：申请人自己审批
+  headers: {"X-Actor-Name": "%E5%BC%A0%E4%B8%89", "X-Actor-Role": "auditor"}
+  body:    {"decision": "approve"}
+< 403 (7 ms)
+  {"error": {"code": "self_approval_denied", "message": "申请人不能审批自己的导出申请", "details": {"request_no": "EX-20261206-cd9319bd"}}}
+
+$ POST /api/audit/exports/173af4f9-4d85-43cf-8bba-6c4ae472c30e/approval    # 普通成员不能审批
+  headers: {"X-Actor-Name": "%E7%8E%8B%E4%BA%94", "X-Actor-Role": "member"}
+  body:    {"decision": "approve"}
+< 403 (3 ms)
+  {"error": {"code": "role_denied", "message": "只有审计员或系统管理员可以执行该操作", "details": {}}}
+
+$ POST /api/audit/exports/173af4f9-4d85-43cf-8bba-6c4ae472c30e/approval    # 李四审批通过
+  headers: {"X-Actor-Name": "%E6%9D%8E%E5%9B%9B", "X-Actor-Role": "auditor"}
+  body:    {"decision": "approve", "note": "同意，仅限一号馆"}
+< 200 (9 ms)
+  {"id": "173af4f9-4d85-43cf-8bba-6c4ae472c30e", "request_no": "EX-20261206-cd9319bd", "org_id": "11111111-1111-4111-8111-111111111111", "site_id": "aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "status": "approved", "reason": "季度合规抽查：核对近四小时的文档访问记录", "range_from": "2026-12-05T21:46:35.596101+08:00", "range_to": "2026-12-06T01:16:35.596119+08:00", "requester": {"id": "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "name": "张三"}, "decision": {"decided_by": "aaaaaaaa-2222-4222-8222-aaaaaaaaaaaa", "decider_name": "李四", "decided_at": "2
+
+$ python -m app.worker --once    # 真实 worker 进程消费队列
+  {"job_id": "b37c934b-b165-45fd-8db6-12ce0b083069", "request_no": "EX-20261206-cd9319bd", "status": "succeeded", "attempts": 1, "rows": 7, "pages": 1, "bytes": 1410, "error": null, "worker": "demo-worker"}
+
+$ GET /api/audit/exports/173af4f9-4d85-43cf-8bba-6c4ae472c30e    # 生成完成，详情里带限次限时链接
+  headers: {"X-Actor-Name": "%E5%BC%A0%E4%B8%89", "X-Actor-Role": "auditor"}
+< 200 (6 ms)
+  {"id": "173af4f9-4d85-43cf-8bba-6c4ae472c30e", "request_no": "EX-20261206-cd9319bd", "org_id": "11111111-1111-4111-8111-111111111111", "site_id": "aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "status": "ready", "reason": "季度合规抽查：核对近四小时的文档访问记录", "range_from": "2026-12-05T21:46:35.596101+08:00", "range_to": "2026-12-06T01:16:35.596119+08:00", "requester": {"id": "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "name": "张三"}, "decision": {"decided_by": "aaaaaaaa-2222-4222-8222-aaaaaaaaaaaa", "decider_name": "李四", "decided_at": "2026
+
+$ GET /api/audit/exports/173af4f9-4d85-43cf-8bba-6c4ae472c30e/download?token=v1.f4680969-b920-4ba8-88b8-6c0ab9d7f7fd.89f34006f292cb24861e5195373f45ba.3b77730295e1ab1ac09fa37e451d3a26cf361c9d    # 第 1 次下载
+  headers: {"X-Actor-Name": "%E5%BC%A0%E4%B8%89", "X-Actor-Role": "auditor"}
+< 200 (19 ms)
+  content-type: text/csv; charset=utf-8
+  content-disposition: attachment; filename="audit-export-EX-20261206-cd9319bd-requester-7cac37-20261205T174635Z.csv"; filename*=UTF-8''audit-export-EX-20261206-cd9319bd-requester-7cac37-20261205T174635Z.csv
+  x-export-download-no: 1
+  x-export-download-remaining: 2
+  x-export-content-sha256: 733132cd71f3883699f7c405f0ed066d7c68dc12851c6a5469fa938d6c70a547
+  bytes:   1410
+  --- 文件前 6 行 ---
+  | ﻿occurred_at,actor_id,actor_name,action,target_type,target_id,correlation_id,detail,watermark
+  | 2026-12-05T23:51:33.475189+08:00,aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa,王五,document.read,document,doc-001,,"{""index"":1,""result"":""ok"",""site"":""一号馆""}",
+  | 2026-12-05T23:56:33.536539+08:00,aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa,王五,document.read,document,doc-002,,"{""index"":2,""result"":""ok"",""site"":""一号馆""}",
+  | 2026-12-06T00:01:33.538613+08:00,aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa,王五,document.read,document,doc-003,,"{""index"":3,""result"":""ok"",""site"":""一号馆""}",
+  | 2026-12-06T00:06:33.540037+08:00,aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa,王五,document.read,document,doc-004,,"{""index"":4,""result"":""ok"",""site"":""一号馆""}",
+  | 2026-12-06T00:11:33.541123+08:00,aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa,王五,document.read,document,doc-005,,"{""index"":5,""result"":""ok"",""site"":""一号馆""}",
+
+$ GET /api/audit/exports/173af4f9-4d85-43cf-8bba-6c4ae472c30e/download?token=v1.f4680969-b920-4ba8-88b8-6c0ab9d7f7fd.89f34006f292cb24861e5195373f45ba.3b77730295e1ab1ac09fa37e451d3a26cf361c9d    # 第 2 次下载
+  headers: {"X-Actor-Name": "%E5%BC%A0%E4%B8%89", "X-Actor-Role": "auditor"}
+< 200 (9 ms)
+  content-type: text/csv; charset=utf-8
+  content-disposition: attachment; filename="audit-export-EX-20261206-cd9319bd-requester-7cac37-20261205T174635Z.csv"; filename*=UTF-8''audit-export-EX-20261206-cd9319bd-requester-7cac37-20261205T174635Z.csv
+  x-export-download-no: 2
+  x-export-download-remaining: 1
+  x-export-content-sha256: 733132cd71f3883699f7c405f0ed066d7c68dc12851c6a5469fa938d6c70a547
+  bytes:   1410
+  --- 文件前 6 行 ---
+  | ﻿occurred_at,actor_id,actor_name,action,target_type,target_id,correlation_id,detail,watermark
+  | 2026-12-05T23:51:33.475189+08:00,aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa,王五,document.read,document,doc-001,,"{""index"":1,""result"":""ok"",""site"":""一号馆""}",
+  | 2026-12-05T23:56:33.536539+08:00,aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa,王五,document.read,document,doc-002,,"{""index"":2,""result"":""ok"",""site"":""一号馆""}",
+  | 2026-12-06T00:01:33.538613+08:00,aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa,王五,document.read,document,doc-003,,"{""index"":3,""result"":""ok"",""site"":""一号馆""}",
+  | 2026-12-06T00:06:33.540037+08:00,aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa,王五,document.read,document,doc-004,,"{""index"":4,""result"":""ok"",""site"":""一号馆""}",
+  | 2026-12-06T00:11:33.541123+08:00,aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa,王五,document.read,document,doc-005,,"{""index"":5,""result"":""ok"",""site"":""一号馆""}",
+
+$ GET /api/audit/exports/173af4f9-4d85-43cf-8bba-6c4ae472c30e/download?token=v1.f4680969-b920-4ba8-88b8-6c0ab9d7f7fd.89f34006f292cb24861e5195373f45ba.3b77730295e1ab1ac09fa37e451d3a26cf361c9d    # 第 3 次下载
+  headers: {"X-Actor-Name": "%E5%BC%A0%E4%B8%89", "X-Actor-Role": "auditor"}
+< 200 (9 ms)
+  content-type: text/csv; charset=utf-8
+  content-disposition: attachment; filename="audit-export-EX-20261206-cd9319bd-requester-7cac37-20261205T174635Z.csv"; filename*=UTF-8''audit-export-EX-20261206-cd9319bd-requester-7cac37-20261205T174635Z.csv
+  x-export-download-no: 3
+  x-export-download-remaining: 0
+  x-export-content-sha256: 733132cd71f3883699f7c405f0ed066d7c68dc12851c6a5469fa938d6c70a547
+  bytes:   1410
+  --- 文件前 6 行 ---
+  | ﻿occurred_at,actor_id,actor_name,action,target_type,target_id,correlation_id,detail,watermark
+  | 2026-12-05T23:51:33.475189+08:00,aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa,王五,document.read,document,doc-001,,"{""index"":1,""result"":""ok"",""site"":""一号馆""}",
+  | 2026-12-05T23:56:33.536539+08:00,aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa,王五,document.read,document,doc-002,,"{""index"":2,""result"":""ok"",""site"":""一号馆""}",
+  | 2026-12-06T00:01:33.538613+08:00,aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa,王五,document.read,document,doc-003,,"{""index"":3,""result"":""ok"",""site"":""一号馆""}",
+  | 2026-12-06T00:06:33.540037+08:00,aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa,王五,document.read,document,doc-004,,"{""index"":4,""result"":""ok"",""site"":""一号馆""}",
+  | 2026-12-06T00:11:33.541123+08:00,aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa,王五,document.read,document,doc-005,,"{""index"":5,""result"":""ok"",""site"":""一号馆""}",
+
+$ GET /api/audit/exports/173af4f9-4d85-43cf-8bba-6c4ae472c30e/download?token=v1.f4680969-b920-4ba8-88b8-6c0ab9d7f7fd.89f34006f292cb24861e5195373f45ba.3b77730295e1ab1ac09fa37e451d3a26cf361c9d    # 验收 3：第 4 次下载
+  headers: {"X-Actor-Name": "%E5%BC%A0%E4%B8%89", "X-Actor-Role": "auditor"}
+< 410 (10 ms)
+  {"error": {"code": "download_link_exhausted", "message": "下载链接已用完（最多 3 次）", "details": {"download_count": 3, "download_limit": 3}}}
+
+$ GET /api/audit/exports/173af4f9-4d85-43cf-8bba-6c4ae472c30e/download?token=v1.f4680969-b920-4ba8-88b8-6c0ab9d7f7fd.89f34006f292cb24861e5195373f45ba.3b77730295e1ab1ac09fa37e451d3a26cf361c9d    # 验收 3：有效期已过（把链接时间整体前移 20 分钟）
+  headers: {"X-Actor-Name": "%E5%BC%A0%E4%B8%89", "X-Actor-Role": "auditor"}
+< 410 (8 ms)
+  {"error": {"code": "download_link_expired", "message": "下载链接已过期（有效期 15 分钟）", "details": {"expires_at": "2026-12-06T01:45:37.861055+08:00", "now": "2026-12-05T17:46:37.868915+00:00"}}}
+
+$ GET /api/audit/exports/53739efd-902a-49b2-a39e-a888c5701793    # 不存在的申请
+  headers: {"X-Actor-Name": "%E5%BC%A0%E4%B8%89", "X-Actor-Role": "auditor"}
+< 404 (3 ms)
+  {"error": {"code": "not_found", "message": "导出申请不存在", "details": {}}}
+
+$ POST /api/audit/exports    # 未认证
+  body:    {"range_from": "2026-12-05T13:46:35.596101+00:00", "range_to": "2026-12-05T17:16:35.596119+00:00", "site_id": "aaaaaaa1-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "reason": "季度合规抽查：核对近四小时的文档访问记录"}
+< 401 (1 ms)
+  {"error": {"code": "unauthenticated", "message": "缺少认证信息：x-actor-id", "details": {}}}
+
+$ GET /api/audit/logs    # 本次申请的全部审计记录（哈希链）
+  headers: {"X-Actor-Name": "%E5%BC%A0%E4%B8%89", "X-Actor-Role": "auditor"}
+< 200 (6 ms)
+  {"items": [{"id": "d5763e03-1bb5-4ce8-8451-bf07fc361597", "chain_seq": 79, "occurred_at": "2026-12-05T23:51:33.475189+08:00", "action": "document.read", "actor_id": "aaaaaaaa-3333-4333-8333-aaaaaaaaaaaa", "actor_name": "王五", "target_type": "document", "target_id": "doc-001", "correlation_id": null, "detail": {"site": "一号馆", "index": 1, "result": "ok"}, "record_hash": "c19d657da9728c4452478385941c10a91b08c80c4b67c48171519e9058843aa1", "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000"}, 
+
+# —— 本次申请的审计动作序列（含上文每一次被拒绝的尝试）——
+  document.read -> document.read -> document.read -> document.read -> document.read -> document.read -> document.read -> audit_export.requested -> audit_export.approval_denied -> audit_export.approved -> audit_export.generation_started -> audit_export.generated -> audit_export.downloaded -> audit_export.downloaded -> audit_export.downloaded -> audit_export.download_denied -> audit_export.download_denied
+  链校验: OK（每条 prev_hash 等于上一条 record_hash）
