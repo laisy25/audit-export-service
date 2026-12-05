@@ -4,6 +4,10 @@
 本仓库只包含本单范围（`S2-AUDIT-007`），依赖的身份与数据范围来自 `S2-IAM`，
 这里用**接口桩**先跑通（见 `app/iam.py`），上线替换一个类即可。
 
+- 交付：PR <https://github.com/laisy25/audit-export-service/pull/1>
+- 实测：`147 passed`（真实 PostgreSQL 16.9，`evidence/tests.txt`）、
+  真实 uvicorn 上的 HTTP 转录 `evidence/http-transcript.txt`、
+  实际表结构 `evidence/pg-ddl.sql`、数据库版本 `evidence/pg-version.txt`
 - 技术栈：Python 3.11+ / FastAPI / SQLAlchemy 2 / Alembic / PostgreSQL 16
 - 数据：全部为虚构的测试数据，不含任何真实个人信息或企业信息
 - 依赖：无境外第三方 SDK、无外网回调

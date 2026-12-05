@@ -76,7 +76,8 @@ def main() -> int:
         return 1
     write("pg-ddl.sql", dump.stdout)
 
-    version = run([str(psql), pg_url, "-t", "-A", "-c", "select version();"])
+    # psql 的参数必须写在库名之前，否则库名之后的开关会被忽略
+    version = run([str(psql), "-t", "-A", "-c", "select version();", pg_url])
     write("pg-version.txt", (version.stdout or version.stderr).strip() + "\n")
 
     print("\n证据已生成：")

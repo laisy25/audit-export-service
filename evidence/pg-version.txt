@@ -1,3 +1,1 @@
-psql: warning: extra command-line argument "-A" ignored
-psql: warning: extra command-line argument "-c" ignored
-psql: warning: extra command-line argument "select version();" ignored
+PostgreSQL 16.9, compiled by Visual C++ build 1943, 64-bit
